@@ -10,3 +10,6 @@ data.json
 .env.*
 *.pem
 *.key
+
+# Release builds (too large for git; attach to GitHub Releases instead)
+*.zip
