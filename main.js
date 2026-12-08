@@ -23,7 +23,15 @@ function createWindow() {
       nodeIntegration: false,
     },
   });
-  win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
+  // `npm run dev` serves the renderer from Vite with hot reload; otherwise
+  // load the built bundle. The dev URL is honored only in unpackaged runs and
+  // only for localhost, so a stray env var can never point the app elsewhere.
+  const devUrl = process.env.VITE_DEV_SERVER_URL;
+  if (!app.isPackaged && devUrl && /^http:\/\/(localhost|127\.0\.0\.1):\d+\/?$/.test(devUrl)) {
+    win.loadURL(devUrl);
+  } else {
+    win.loadFile(path.join(__dirname, 'renderer-dist', 'index.html'));
+  }
 
   // External links open in the default browser, never inside the app window —
   // and only real web links. Untrusted job/AI data must never be able to hand
@@ -83,16 +91,59 @@ ipcMain.handle('opps:list', () => db.getOpportunities());
 ipcMain.handle('opps:save', (_e, opp) => db.saveOpportunity(opp));
 ipcMain.handle('opps:delete', (_e, id) => db.deleteOpportunity(id));
 
-ipcMain.handle('opps:refresh', async () => {
+// ── Stale posting cleanup ─────────────────────────────────────────────────────
+// Company job boards (Greenhouse, Lever, Ashby, SmartRecruiters, Workable)
+// return their complete current listing, so a posting missing from a board
+// that fetched cleanly has been taken down. Search-based sources (Google Jobs,
+// Adzuna, USAJobs, Workday's top-20 search, HN, careers pages) only return a
+// sample, so their postings expire after going unseen for STALE_DAYS.
+// Only untouched postings (status "new") are ever removed: saved and applied
+// ones are the user's history, and dismissed ones must stay so they don't
+// reappear as new.
+
+const STALE_DAYS = 21;
+const FULL_LISTING_BOARDS = [
+  { prefix: 'gh', label: 'Greenhouse', key: 'greenhouseBoards' },
+  { prefix: 'lv', label: 'Lever', key: 'leverBoards' },
+  { prefix: 'ab', label: 'Ashby', key: 'ashbyBoards' },
+  { prefix: 'sr', label: 'SmartRecruiters', key: 'smartrecruitersBoards' },
+  { prefix: 'wk', label: 'Workable', key: 'workableBoards' },
+];
+
+function findStaleIds(existing, fetched, errors, settings) {
+  const fetchedIds = new Set(fetched.map(o => o.id));
+  const failed = new Set(errors.map(e => e.split(':')[0])); // "Greenhouse/stripe: 404" → "Greenhouse/stripe"
+  // Id prefixes ("gh-stripe-") of boards whose full listing arrived cleanly.
+  const cleanBoards = FULL_LISTING_BOARDS.flatMap(b =>
+    (settings[b.key] || [])
+      .filter(slug => !failed.has(`${b.label}/${slug}`))
+      .map(slug => `${b.prefix}-${slug}-`));
+  const fullListing = /^(gh|lv|ab|sr|wk)-/;
+  const cutoff = Date.now() - STALE_DAYS * 86_400_000;
+
+  return Object.values(existing)
+    .filter(o => o.status === 'new' && !fetchedIds.has(o.id))
+    .filter(o => {
+      if (cleanBoards.some(p => o.id.startsWith(p))) return true; // gone from its board
+      if (fullListing.test(o.id)) return false; // board errored or was removed from Settings: leave it
+      const seen = new Date(o.lastSeenAt || o.createdAt || 0).getTime();
+      return seen < cutoff;
+    })
+    .map(o => o.id);
+}
+
+/** Fetch every source and reconcile the store: add new, drop stale. */
+async function refreshOpportunities() {
   const settings = db.getSettings();
   const { opportunities, errors } = await jobs.fetchAllOpportunities(settings);
-  // Persist new finds without clobbering statuses on ones already tracked.
-  const existing = db.getOpportunities();
-  let added = 0;
-  for (const opp of opportunities) {
-    if (!existing[opp.id]) { db.saveOpportunity(opp); added++; }
-  }
-  return { added, total: opportunities.length, errors };
+  const staleIds = findStaleIds(db.getOpportunities(), opportunities, errors, settings);
+  const { added, removed } = db.syncOpportunities({ fetched: opportunities, staleIds });
+  return { added, removed, total: opportunities.length, errors };
+}
+
+ipcMain.handle('opps:refresh', async () => {
+  const { added, removed, total, errors } = await refreshOpportunities();
+  return { added: added.length, removed, total, errors };
 });
 
 ipcMain.handle('settings:get', () => db.getSettings());
@@ -334,12 +385,12 @@ ipcMain.handle('open-external', (_e, url) => {
 async function autoRefreshOpportunities() {
   try {
     const settings = db.getSettings();
-    const { opportunities } = await jobs.fetchAllOpportunities(settings);
-    const existing = db.getOpportunities();
-    const fresh = opportunities.filter(o => !existing[o.id]);
-    if (fresh.length === 0) return;
-
-    for (const opp of fresh) db.saveOpportunity(opp);
+    const { added: fresh, removed } = await refreshOpportunities();
+    if (fresh.length === 0) {
+      // Stale postings may still have been dropped: let the UI catch up.
+      if (removed > 0 && win) win.webContents.send('contacts-changed');
+      return;
+    }
 
     let strongFits = 0;
     if (settings.anthropicApiKey) {

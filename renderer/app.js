@@ -1,24 +1,17 @@
-'use strict';
+// Legacy renderer logic for the screens not yet migrated to React.
+// All data access goes through window.api (see preload.js). Loaded as an ES
+// module by src/main.tsx; it publishes shared data into the React store.
 
-// Renderer logic. All data access goes through window.api (see preload.js).
+import {
+  STATUS_LABELS, avatarColor, initials, timeAgo, titleCase,
+  displayTitle, companyDomainGuess,
+} from './src/lib/format';
+import { useHub } from './src/store';
+import { renderOppList } from './src/islands';
 
 const $ = sel => document.querySelector(sel);
 const $$ = sel => [...document.querySelectorAll(sel)];
 
-const STATUS_LABELS = {
-  emailed: 'Emailed', replied: 'Replied',
-  needs_follow_up: 'Needs Follow-up', archived: 'Archived',
-  new: 'New', saved: 'Saved', applied: 'Applied', dismissed: 'Dismissed',
-};
-
-const PALETTE = ['#1a73e8','#188038','#d93025','#e37400','#8430ce','#007b83','#c5221f','#0d652d'];
-const avatarColor = s => { let h = 0; for (const c of s || '?') h = c.charCodeAt(0) + ((h << 5) - h); return PALETTE[Math.abs(h) % PALETTE.length]; };
-const initials = n => (n || '?').trim().split(/\s+/).map(w => w[0] || '').slice(0, 2).join('').toUpperCase();
-const timeAgo = iso => {
-  if (!iso) return '—';
-  const d = Math.floor((Date.now() - new Date(iso)) / 86_400_000);
-  return d === 0 ? 'Today' : d === 1 ? 'Yesterday' : `${d}d ago`;
-};
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c =>
   ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
 const decodeEntities = s => { const t = document.createElement('textarea'); t.innerHTML = s; return t.value; };
@@ -72,51 +65,11 @@ function mdToHtml(md) {
   return html;
 }
 
-// ── Title casing ──────────────────────────────────────────────────────────────
-// Postings arrive in every style ("SOFTWARE ENGINEER", "analyst, private
-// credit"). Normalize for display while preserving acronyms and names that
-// already carry intentional capitalization (iOS, McKinsey).
-const ACRONYMS = new Set([
-  'ai', 'ml', 'ui', 'ux', 'qa', 'api', 'sre', 'swe', 'sde', 'it', 'hr',
-  'ib', 'pe', 'vc', 'etf', 'fpga', 'llm', 'nyc', 'ny', 'us', 'usa', 'uk',
-  'vp', 'ceo', 'cto', 'cfo', 'ii', 'iii', 'iv',
-]);
-const SMALL_WORDS = new Set(['of', 'and', 'the', 'for', 'at', 'in', 'to', 'on', 'a', 'an', 'or', 'with']);
-
-function titleCase(s) {
-  return (s || '').split(' ').map((w, i) => {
-    const bare = w.toLowerCase().replace(/[^a-z0-9]/g, '');
-    if (ACRONYMS.has(bare)) return w.toUpperCase();
-    if (i > 0 && SMALL_WORDS.has(bare)) return w.toLowerCase();
-    if (/[A-Z]/.test(w.slice(1))) return w; // already intentionally cased
-    return w.charAt(0).toUpperCase() + w.slice(1);
-  }).join(' ');
-}
-
-// ── Job level classification ─────────────────────────────────────────────────
-// Derived from the title at render time so it also applies to postings
-// fetched before this feature existed.
-function classifyLevel(title) {
-  const t = (title || '').toLowerCase();
-  if (/\bintern(ship)?\b|\bco-?op\b|summer analyst|summer associate/.test(t)) return 'internship';
-  if (/\bfellow(ship)?\b/.test(t)) return 'fellowship';
-  if (/senior|staff|principal|\blead\b|manager|director|\bvp\b|head of|chief|\bsr\.?\b/.test(t)) return 'senior';
-  if (/new grad|entry.level|junior|early career|university grad|campus|graduate program/.test(t)) return 'entry';
-  return 'fulltime';
-}
 
 // ── Company logos ─────────────────────────────────────────────────────────────
 // Google's favicon service is free and keyless. We guess the domain from the
 // company name; when Google has no real icon it returns a tiny placeholder,
 // which we detect by size and swap for an initials avatar.
-function companyDomainGuess(name) {
-  return (name || '')
-    .toLowerCase()
-    .replace(/\(.*?\)/g, '')
-    .replace(/[,.]?\s+(inc|llc|ltd|corp|co|gmbh|labs)\.?$/i, '')
-    .trim()
-    .replace(/[^a-z0-9]/g, '') + '.com';
-}
 
 function initialsAvatar(name, size) {
   const div = document.createElement('div');
@@ -156,14 +109,6 @@ let courses = {};
 let companies = {};
 let appSettings = {};
 let contactFilter = 'all';
-let oppFilter = 'active';
-let oppRoleFilter = 'all';
-let oppTypeFilter = 'all';
-let oppAreaFilter = 'all';
-const expandedOpps = new Set(); // opportunity ids with their detail pane open
-const OPP_PAGE = 50;            // rows per page in the Opportunities list
-let oppPage = 0;               // current page, 0-indexed
-let oppSearch = '';           // free-text search across the feed
 let suggestions = null;     // last AI contact recommendations: { items, generatedAt }
 let editingEmail = null;    // null = creating a new contact
 let activeCourseId = null;  // course open in the Learn detail pane
@@ -199,10 +144,8 @@ function renderDashboard() {
     .filter(o => Number.isFinite(o.matchScore))
     .sort((a, b) => b.matchScore - a.matchScore)
     .slice(0, 5);
-  $('#d-matches').innerHTML = matches.length === 0
-    ? '<div class="empty">Run "Match to my profile" in Opportunities to see your best fits here.</div>'
-    : '';
-  matches.forEach(o => $('#d-matches').appendChild(oppRow(o)));
+  renderOppList($('#d-matches'), matches,
+    'Run "Match to my profile" in Opportunities to see your best fits here.');
 
   const queue = all
     .filter(c => c.status === 'needs_follow_up')
@@ -772,390 +715,7 @@ $('#m-copy').addEventListener('click', () => {
 });
 
 // ── Opportunities ─────────────────────────────────────────────────────────────
-
-// Postings whose title or explicit role tag matches one of the user's keywords.
-function oppMatchesRole(o, role) {
-  if (role === 'all') return true;
-  const needle = role.toLowerCase();
-  return (o.role || '').toLowerCase() === needle
-    || (o.title || '').toLowerCase().includes(needle);
-}
-
-function renderRoleChips() {
-  const bar = $('#opp-role-filters');
-  const roles = appSettings.jobKeywords || [];
-  bar.innerHTML = '';
-  if (roles.length === 0) return;
-  for (const role of ['all', ...roles]) {
-    const chip = document.createElement('button');
-    chip.className = `chip ${role === oppRoleFilter ? 'active' : ''}`;
-    chip.textContent = role === 'all' ? 'All roles' : role;
-    chip.addEventListener('click', () => {
-      oppRoleFilter = role;
-      renderRoleChips();
-      renderOpps();
-    });
-    bar.appendChild(chip);
-  }
-}
-
-// Short display title: cut trailing qualifiers ("… - Payments Platform",
-// "… (Remote)") so the list scans cleanly. The full title lives in the
-// expanded detail pane.
-function displayTitle(o) {
-  let t = (o.title || '').replace(/\[[^\]]*\]/g, ' ');
-  t = t.split(/\s+[-–—|/]\s+|\s+\(/)[0].replace(/\s+/g, ' ').trim();
-  if (t.length > 60) t = t.slice(0, 59).trimEnd() + '…';
-  return titleCase(t) || 'Untitled role';
-}
-
-// Courses relevant to this posting: significant title words overlapping the
-// course title or the role it was generated for.
-function relatedCourses(o) {
-  const stop = new Set(['with', 'from', 'this', 'that', 'team']);
-  const words = displayTitle(o).toLowerCase().split(/[^a-z]+/)
-    .filter(w => w.length > 3 && !stop.has(w));
-  if (words.length === 0) return [];
-  const needed = Math.min(2, words.length);
-  return Object.values(courses).filter(c => {
-    const hay = `${c.title} ${c.roleFor || ''}`.toLowerCase();
-    return words.filter(w => hay.includes(w)).length >= needed;
-  });
-}
-
-function detailBlock(label, text, muted = false) {
-  const div = document.createElement('div');
-  const l = document.createElement('div');
-  l.className = 'opp-detail-label';
-  l.textContent = label;
-  const t = document.createElement('div');
-  t.className = `opp-detail-text${muted ? ' muted' : ''}`;
-  t.textContent = text;
-  div.append(l, t);
-  return div;
-}
-
-function fillOppDetail(detail, o) {
-  detail.innerHTML = '';
-
-  detail.appendChild(detailBlock('Role',
-    `${o.title}\n${[o.company, o.location, o.source, timeAgo(o.postedAt || o.createdAt)].filter(Boolean).join(' · ')}`));
-
-  if (o.matchReason) detail.appendChild(detailBlock('Why it fits you', o.matchReason));
-  if (o.description) detail.appendChild(detailBlock('Posting excerpt', o.description, true));
-
-  // Actions
-  const actions = document.createElement('div');
-  actions.className = 'btn-row';
-  const btn = (label, cls, fn) => {
-    const b = document.createElement('button');
-    b.className = `btn small${cls ? ' ' + cls : ''}`;
-    b.textContent = label;
-    b.addEventListener('click', fn);
-    actions.appendChild(b);
-    return b;
-  };
-  if (o.url) btn('Open posting', 'primary', () => window.api.openExternal(o.url));
-  if (o.company) btn('View company', '', () => openCompany(o.company));
-  const setStatus = status => async () => {
-    await window.api.opps.save({ ...o, status });
-    await refreshAll();
-  };
-  btn('Save', '', setStatus('saved'));
-  btn('Applied', '', setStatus('applied'));
-  btn('Dismiss', '', setStatus('dismissed'));
-  detail.appendChild(actions);
-
-  // Learning: existing prep courses for this kind of role, or create one.
-  const prep = document.createElement('div');
-  const label = document.createElement('div');
-  label.className = 'opp-detail-label';
-  label.textContent = 'Prepare for this role';
-  prep.appendChild(label);
-
-  const related = relatedCourses(o);
-  const prepRow = document.createElement('div');
-  prepRow.className = 'btn-row';
-  for (const c of related.slice(0, 3)) {
-    const b = document.createElement('button');
-    b.className = 'btn small';
-    b.textContent = `Course: ${c.title.slice(0, 40)}`;
-    b.addEventListener('click', () => { showView('learn'); openCourse(c.id); });
-    prepRow.appendChild(b);
-  }
-  const gen = document.createElement('button');
-  gen.className = 'btn small';
-  gen.textContent = related.length > 0 ? 'New prep course' : 'Create prep course';
-  gen.addEventListener('click', async () => {
-    busy(gen, true);
-    gen.textContent = 'Building course…';
-    try {
-      const course = await window.api.ai.courseRole(displayTitle(o));
-      await refreshLearn();
-      showView('learn');
-      openCourse(course.id);
-      $('#btn-write-all').click(); // write every lesson immediately, in parallel
-    } catch (err) {
-      gen.textContent = /API key not set/.test(err.message)
-        ? 'Needs Anthropic key (Settings)'
-        : 'Failed — try again';
-      // Surface the real error under the buttons instead of swallowing it.
-      let errEl = prep.querySelector('.gen-error');
-      if (!errEl) {
-        errEl = document.createElement('p');
-        errEl.className = 'hint gen-error';
-        prep.appendChild(errEl);
-      }
-      errEl.textContent = err.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
-    } finally {
-      busy(gen, false);
-    }
-  });
-  prepRow.appendChild(gen);
-  prep.appendChild(prepRow);
-  detail.appendChild(prep);
-}
-
-function oppRow(o) {
-  const item = document.createElement('div');
-  item.className = 'opp-item';
-
-  const row = document.createElement('div');
-  row.className = 'row';
-  row.innerHTML = `
-    <div class="row-info">
-      <div class="row-title">${esc(displayTitle(o))}</div>
-      <div class="row-meta">${esc([titleCase(o.company), o.location, o.source].filter(Boolean).join(' · '))}</div>
-    </div>
-    ${Number.isFinite(o.matchScore)
-      ? `<span class="match-score ${o.matchScore >= 70 ? 'high' : o.matchScore < 40 ? 'low' : ''}"
-              title="${esc(o.matchReason || '')}">${o.matchScore}%</span>`
-      : ''}
-    <span class="badge badge-${esc(o.status || 'new')}">${esc(STATUS_LABELS[o.status] || o.status)}</span>
-    <span class="chevron">›</span>
-  `;
-  row.prepend(logoEl(o.company || o.title, 36));
-
-  const detail = document.createElement('div');
-  detail.className = 'opp-detail';
-  detail.hidden = !expandedOpps.has(o.id);
-  if (!detail.hidden) {
-    fillOppDetail(detail, o);
-    item.classList.add('expanded');
-  }
-
-  row.addEventListener('click', () => {
-    const opening = detail.hidden;
-    if (opening) {
-      fillOppDetail(detail, o);
-      expandedOpps.add(o.id);
-    } else {
-      expandedOpps.delete(o.id);
-    }
-    detail.hidden = !opening;
-    item.classList.toggle('expanded', opening);
-  });
-
-  item.append(row, detail);
-  return item;
-}
-
-let lastOppFilterSig = '';
-
-function renderOpps() {
-  const list = $('#opp-list');
-  list.innerHTML = '';
-  // Changing any filter or the search query resets pagination to page one.
-  const terms = oppSearch.toLowerCase().split(/\s+/).filter(Boolean);
-  const sig = `${oppFilter}|${oppRoleFilter}|${oppTypeFilter}|${oppAreaFilter}|${oppSearch}`;
-  if (sig !== lastOppFilterSig) { lastOppFilterSig = sig; oppPage = 0; }
-  const rows = Object.values(opportunities)
-    .filter(o => oppFilter === 'active'
-      ? (o.status === 'new' || o.status === 'saved')
-      : o.status === oppFilter)
-    .filter(o => oppMatchesRole(o, oppRoleFilter))
-    .filter(o => {
-      const level = classifyLevel(o.title);
-      if (appSettings.hideSeniorRoles !== false && level === 'senior') return false;
-      return oppTypeFilter === 'all' || level === oppTypeFilter;
-    })
-    .filter(o => {
-      if (oppAreaFilter === 'all') return true;
-      if (oppAreaFilter === 'remote') return /remote/i.test(`${o.location} ${o.title}`);
-      const loc = (o.location || '').toLowerCase();
-      // New York gets alias matching: postings say "NYC", "NY", or "New York".
-      if (oppAreaFilter.toLowerCase() === 'new york') return /new york|nyc|\bny\b/.test(loc);
-      return loc.includes(oppAreaFilter.toLowerCase());
-    })
-    .filter(o => {
-      if (!terms.length) return true;
-      const hay = `${o.title} ${o.company} ${o.location} ${o.source}`.toLowerCase();
-      return terms.every(t => hay.includes(t)); // all words must match
-    })
-    .sort((a, b) =>
-      // Matched postings sort by fit score; the rest fall back to recency.
-      (Number.isFinite(b.matchScore) ? b.matchScore : -1) - (Number.isFinite(a.matchScore) ? a.matchScore : -1)
-      || new Date(b.postedAt || b.createdAt || 0) - new Date(a.postedAt || a.createdAt || 0));
-  if (rows.length === 0) {
-    const empty = document.createElement('div');
-    empty.className = 'empty';
-    const cta = document.createElement('button');
-    cta.className = 'btn primary';
-    cta.style.marginTop = '10px';
-    if (Object.keys(opportunities).length === 0) {
-      empty.textContent = 'Nothing here yet — pull postings from all your sources to get started.';
-      cta.textContent = 'Fetch latest opportunities';
-      cta.addEventListener('click', () => $('#btn-refresh-opps').click());
-    } else {
-      empty.textContent = 'Nothing matches the current filters.';
-      cta.textContent = 'Reset filters';
-      cta.addEventListener('click', () => {
-        oppFilter = 'active'; oppRoleFilter = 'all'; oppTypeFilter = 'all'; oppAreaFilter = 'all';
-        oppSearch = ''; $('#opp-search').value = '';
-        $$('#opp-filters .chip').forEach(c => c.classList.toggle('active', c.dataset.f === 'active'));
-        $$('#opp-type-filters .chip').forEach(c => c.classList.toggle('active', c.dataset.t === 'all'));
-        renderRoleChips(); renderAreaChips(); renderOpps();
-      });
-    }
-    empty.appendChild(document.createElement('br'));
-    empty.appendChild(cta);
-    list.appendChild(empty);
-    return;
-  }
-
-  // Paginate: fixed page size with Prev/Next navigation.
-  const pageCount = Math.max(1, Math.ceil(rows.length / OPP_PAGE));
-  if (oppPage > pageCount - 1) oppPage = pageCount - 1; // filtering may shrink the list
-  const start = oppPage * OPP_PAGE;
-  rows.slice(start, start + OPP_PAGE).forEach(o => list.appendChild(oppRow(o)));
-
-  const pager = document.createElement('div');
-  pager.className = 'pager';
-  const info = document.createElement('span');
-  info.className = 'pager-info';
-  const first = start + 1, last = Math.min(start + OPP_PAGE, rows.length);
-  const toTop = () => $('.main').scrollTo({ top: 0, behavior: 'smooth' });
-  if (pageCount > 1) {
-    const prev = document.createElement('button');
-    prev.className = 'btn small'; prev.textContent = '‹ Prev'; prev.disabled = oppPage === 0;
-    prev.addEventListener('click', () => { oppPage--; renderOpps(); toTop(); });
-    const next = document.createElement('button');
-    next.className = 'btn small'; next.textContent = 'Next ›'; next.disabled = oppPage >= pageCount - 1;
-    next.addEventListener('click', () => { oppPage++; renderOpps(); toTop(); });
-    info.textContent = `Page ${oppPage + 1} of ${pageCount} · ${first}–${last} of ${rows.length}`;
-    pager.append(prev, info, next);
-  } else {
-    info.textContent = `${rows.length} result${rows.length === 1 ? '' : 's'}`;
-    pager.append(info);
-  }
-  list.appendChild(pager);
-}
-
-// Area chips are derived from the locations actually present in the feed:
-// the six most common cities, plus Remote when any posting mentions it.
-function renderAreaChips() {
-  const bar = $('#opp-area-filters');
-  const counts = new Map();
-  let remoteCount = 0;
-  for (const o of Object.values(opportunities)) {
-    if (o.status === 'dismissed') continue;
-    if (/remote/i.test(`${o.location} ${o.title}`)) remoteCount++;
-    const area = (o.location || '').split(/[,;·|]/)[0].trim();
-    if (area && !/remote/i.test(area)) counts.set(area, (counts.get(area) || 0) + 1);
-  }
-  const top = [...counts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 6).map(e => e[0]);
-
-  // The preferred area from Settings is always pinned, even when the feed
-  // has few postings there yet.
-  const pinned = (appSettings.jobLocation || '').split(',')[0].trim();
-  if (pinned && !top.some(a => a.toLowerCase() === pinned.toLowerCase())) top.unshift(pinned);
-
-  const options = ['all', ...(remoteCount > 0 ? ['remote'] : []), ...top];
-  if (!options.includes(oppAreaFilter)) oppAreaFilter = 'all';
-
-  bar.innerHTML = '';
-  if (top.length === 0 && remoteCount === 0) return;
-  for (const area of options) {
-    const chip = document.createElement('button');
-    chip.className = `chip ${area === oppAreaFilter ? 'active' : ''}`;
-    chip.textContent = area === 'all' ? 'All areas' : area === 'remote' ? 'Remote' : area;
-    chip.addEventListener('click', () => {
-      oppAreaFilter = area;
-      renderAreaChips();
-      renderOpps();
-    });
-    bar.appendChild(chip);
-  }
-}
-
-$('#opp-type-filters').addEventListener('click', e => {
-  const chip = e.target.closest('.chip');
-  if (!chip) return;
-  $$('#opp-type-filters .chip').forEach(c => c.classList.remove('active'));
-  chip.classList.add('active');
-  oppTypeFilter = chip.dataset.t;
-  renderOpps();
-});
-
-$('#opp-filters').addEventListener('click', e => {
-  const chip = e.target.closest('.chip');
-  if (!chip) return;
-  $$('#opp-filters .chip').forEach(c => c.classList.remove('active'));
-  chip.classList.add('active');
-  oppFilter = chip.dataset.f;
-  renderOpps();
-});
-
-$('#opp-search').addEventListener('input', e => { oppSearch = e.target.value; renderOpps(); });
-
-$('#btn-refresh-opps').addEventListener('click', async e => {
-  busy(e.target, true);
-  $('#opp-status').textContent = 'Fetching from all your sources — job boards, aggregators, and watched careers pages…';
-  try {
-    const { added, total, errors } = await window.api.opps.refresh();
-    $('#opp-status').textContent =
-      `Found ${total} matching postings · ${added} new` +
-      (errors.length ? ` · ${errors.length} source error(s): ${errors[0]}` : '');
-    await refreshAll();
-  } catch (err) {
-    $('#opp-status').textContent = `Fetch failed: ${err.message}`;
-  } finally {
-    busy(e.target, false);
-  }
-});
-
-$('#btn-match-opps').addEventListener('click', async e => {
-  busy(e.target, true);
-  $('#opp-status').textContent = 'Scoring postings against your profile with AI…';
-  try {
-    const { matched, rescored } = await window.api.ai.match();
-    $('#opp-status').textContent = matched === 0
-      ? 'No active postings to match. Fetch some first.'
-      : rescored
-        ? `Everything was already scored, so all ${matched} postings were re-scored fresh.`
-        : `Scored ${matched} new postings (already-scored ones kept their results). Sorted best-fit first.`;
-    await refreshAll();
-  } catch (err) {
-    $('#opp-status').textContent = /API key not set/.test(err.message)
-      ? 'Add your Anthropic API key in Settings to enable matching.'
-      : `Matching failed: ${err.message}`;
-  } finally {
-    busy(e.target, false);
-  }
-});
-
-$('#btn-add-opp').addEventListener('click', async () => {
-  const title = prompt('Opportunity title (e.g. "Senior SWE @ Acme"):');
-  if (!title) return;
-  const url = prompt('Link (optional):') || '';
-  await window.api.opps.save({
-    id: `manual-${Date.now()}`,
-    source: 'Manual', title, url,
-    company: title.split('@')[1]?.trim() || '',
-    status: 'saved', kind: 'job',
-  });
-  await refreshAll();
-});
+// Rendered by React: src/features/opportunities/.
 
 // ── Forecast ──────────────────────────────────────────────────────────────────
 
@@ -1299,9 +859,8 @@ function renderCompanyDetail() {
   $('#company-sub').textContent = `${roles.length} open role${roles.length === 1 ? '' : 's'} in your feed`;
   $('#company-logo').replaceChildren(logoEl(name, 46));
 
-  const rolesEl = $('#company-roles');
-  rolesEl.innerHTML = roles.length === 0 ? '<div class="empty">No open roles from this company in your feed right now.</div>' : '';
-  roles.forEach(o => rolesEl.appendChild(oppRow(o)));
+  renderOppList($('#company-roles'), roles,
+    'No open roles from this company in your feed right now.');
 
   const briefEl = $('#company-brief');
   if (rec?.brief) {
@@ -2146,6 +1705,7 @@ $('#btn-import-syllabus').addEventListener('click', async e => {
 
 async function refreshLearn() {
   courses = await window.api.courses.list();
+  useHub.setState({ courses });
   renderCourses();
 }
 
@@ -2174,7 +1734,7 @@ async function loadSettings() {
   $('#s-location').value = s.jobLocation || '';
   $('#ai-status').textContent = s.anthropicApiKey ? 'AI enabled' : 'AI off — add key in Settings';
   $('#ai-dot').classList.toggle('on', !!s.anthropicApiKey);
-  renderRoleChips();
+  useHub.setState({ settings: s });
 }
 
 const csv = v => v.split(',').map(x => x.trim()).filter(Boolean);
@@ -2203,7 +1763,6 @@ $('#btn-save-settings').addEventListener('click', async () => {
   $('#settings-status').textContent = 'Saved';
   setTimeout(() => { $('#settings-status').textContent = ''; }, 2000);
   await loadSettings();
-  renderOpps();
 });
 
 // AI reads the resume and appends fitting titles/sectors/companies to the
@@ -2217,7 +1776,6 @@ $('#btn-suggest-keywords').addEventListener('click', async e => {
     $('#settings-status').textContent = added === 0
       ? 'No new keywords — your list already covers the resume.'
       : `Added ${added} keyword${added === 1 ? '' : 's'} from your resume.`;
-    renderOpps();
   } catch (err) {
     $('#settings-status').textContent = /API key not set/.test(err.message)
       ? 'Add your Anthropic API key first.'
@@ -2235,17 +1793,32 @@ async function refreshAll() {
     window.api.opps.list(),
     window.api.companies.list(),
   ]);
+  useHub.setState({ opportunities });
   renderDashboard();
   renderContacts();
-  renderRoleChips();
-  renderAreaChips();
-  renderOpps();
   fillCoverOppPicker();
   if (activeCompany) renderCompanyDetail();
   else renderCompanies();
 }
 
 window.api.onContactsChanged(() => refreshAll());
+
+// Navigation and refresh hooks the React views call (see LegacyActions in
+// src/store.ts) until the screens they lead to are migrated too.
+useHub.setState({
+  legacy: {
+    refreshAll,
+    showView,
+    openCompany,
+    openCourse: id => { showView('learn'); openCourse(id); },
+    openNewCourse: async id => {
+      await refreshLearn();
+      showView('learn');
+      openCourse(id);
+      $('#btn-write-all').click(); // write every lesson immediately, in parallel
+    },
+  },
+});
 
 // One-shot "since your last visit" strip on the Dashboard, computed against
 // the timestamp stored at the end of the previous session's boot.

@@ -6,7 +6,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Chivo:ital,wght@0,100..900;1,100..900&family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="./src/index.css">
 </head>
 <body>
 
@@ -295,39 +295,9 @@
     </section>
 
     <!-- Opportunities -->
+    <!-- Rendered by React: src/features/opportunities/OpportunitiesView.tsx -->
     <section id="view-opportunities" class="view" hidden>
-      <header class="view-head">
-        <div>
-          <h1>Opportunities</h1>
-          <p class="view-sub">Jobs and openings from job boards, aggregators, and your watched careers pages</p>
-        </div>
-        <div class="btn-row">
-          <button class="btn" id="btn-add-opp">Add manually</button>
-          <button class="btn" id="btn-match-opps">Match to my profile</button>
-          <button class="btn primary" id="btn-refresh-opps">Fetch latest</button>
-        </div>
-      </header>
-      <p class="status-line" id="opp-status"></p>
-      <div class="searchbar">
-        <span class="msym">search</span>
-        <input type="search" id="opp-search" placeholder="Search title, company, location, or source…" autocomplete="off">
-      </div>
-      <div class="filter-row" id="opp-type-filters">
-        <button class="chip active" data-t="all">All types</button>
-        <button class="chip" data-t="internship">Internships</button>
-        <button class="chip" data-t="fellowship">Fellowships</button>
-        <button class="chip" data-t="entry">New grad &amp; entry</button>
-        <button class="chip" data-t="fulltime">Full-time</button>
-      </div>
-      <div class="filter-row" id="opp-area-filters"></div>
-      <div class="filter-row" id="opp-role-filters"></div>
-      <div class="filter-row" id="opp-filters">
-        <button class="chip active" data-f="active">Active</button>
-        <button class="chip" data-f="saved">Saved</button>
-        <button class="chip" data-f="applied">Applied</button>
-        <button class="chip" data-f="dismissed">Dismissed</button>
-      </div>
-      <div id="opp-list" class="list"></div>
+      <div id="opportunities-root"></div>
     </section>
 
     <!-- Companies -->
@@ -633,6 +603,6 @@
     </div>
   </aside>
 
-  <script src="app.js"></script>
+  <script type="module" src="./src/main.tsx"></script>
 </body>
 </html>

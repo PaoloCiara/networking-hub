@@ -145,6 +145,30 @@ function deleteOpportunity(id) {
   save();
 }
 
+/**
+ * Reconcile the store with one fetch of all sources, in a single write:
+ * adds new postings, stamps lastSeenAt on every posting the fetch returned,
+ * and deletes the stale ids the caller worked out. Statuses, match scores
+ * and other fields on existing postings are left untouched.
+ */
+function syncOpportunities({ fetched, staleIds }) {
+  const db = load();
+  const now = new Date().toISOString();
+  const added = [];
+  for (const opp of fetched) {
+    const existing = db.opportunities[opp.id];
+    if (existing) {
+      existing.lastSeenAt = now;
+    } else {
+      db.opportunities[opp.id] = { status: 'new', ...opp, createdAt: now, updatedAt: now, lastSeenAt: now };
+      added.push(db.opportunities[opp.id]);
+    }
+  }
+  for (const id of staleIds) delete db.opportunities[id];
+  save();
+  return { added, removed: staleIds.length };
+}
+
 // ── Profile ───────────────────────────────────────────────────────────────────
 
 function getProfile() {
@@ -279,7 +303,7 @@ function saveSettings(updates) {
 
 module.exports = {
   getContacts, saveContact, deleteContact,
-  getOpportunities, saveOpportunity, deleteOpportunity,
+  getOpportunities, saveOpportunity, deleteOpportunity, syncOpportunities,
   getProfile, saveProfile,
   getCourses, saveCourse, deleteCourse,
   getCompanies, saveCompany, companyKey,

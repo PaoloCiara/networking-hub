@@ -13,3 +13,6 @@ data.json
 
 # Release builds (too large for git; attach to GitHub Releases instead)
 *.zip
+
+# Vite renderer build output
+renderer-dist/

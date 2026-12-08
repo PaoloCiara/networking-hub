@@ -1,0 +1,60 @@
+/*
+ * Single stylesheet entry for the renderer.
+ *
+ * The legacy sheet goes in its own cascade layer, *below* Tailwind utilities.
+ * Without that, its unlayered `* { margin: 0; padding: 0 }` reset would beat
+ * every layered utility (`p-4`, `mt-2`, …) regardless of specificity.
+ *
+ * Tailwind's preflight is skipped on purpose: the legacy sheet already
+ * resets the page, and preflight would restyle the screens not yet migrated.
+ */
+@layer theme, legacy, base, components, utilities;
+
+@import "tailwindcss/theme.css" layer(theme);
+@import "../styles.css" layer(legacy);
+@import "tailwindcss/utilities.css" layer(utilities);
+
+@source "../src";
+
+/* Expose the existing design tokens (defined on :root in styles.css) as
+   Tailwind theme values, so `bg-primary`, `text-ink-2`, `border-line` etc.
+   follow the same palette the rest of the app uses. */
+@theme inline {
+  --font-sans: var(--font);
+
+  --color-primary: var(--primary);
+  --color-primary-dark: var(--accent-dark);
+  --color-on-primary: var(--on-primary);
+  --color-primary-container: var(--primary-container);
+  --color-on-primary-container: var(--on-primary-container);
+  --color-secondary-fixed-dim: var(--secondary-fixed-dim);
+  --color-surface: var(--surface-lowest);
+  --color-surface-low: var(--surface-low);
+  --color-surface-container: var(--surface-container);
+  --color-surface-high: var(--surface-high);
+  --color-inverse-surface: var(--inverse-surface);
+  --color-inverse-on-surface: var(--inverse-on-surface);
+
+  /* Semantic aliases, matching the names styles.css uses */
+  --color-ink: var(--ink);
+  --color-ink-2: var(--ink-2);
+  --color-ink-3: var(--ink-3);
+  --color-line: var(--line);
+  --color-bg: var(--bg);
+  --color-bg-2: var(--bg-2);
+  --color-good: var(--green);
+  --color-good-soft: var(--green-soft);
+  --color-bad: var(--red);
+  --color-bad-soft: var(--red-soft);
+  --color-warn: var(--amber);
+  --color-warn-soft: var(--amber-soft);
+
+  --radius-control: var(--radius-lg); /* 4px — buttons, inputs */
+  --radius-card: var(--radius);       /* 8px — panels */
+  --radius-item: 10px;                /* list rows */
+  --radius-chip: var(--radius-full);  /* 12px — chips, badges */
+
+  --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.04);
+  --shadow-card-hover: 0 2px 8px rgba(15, 23, 42, 0.06);
+  --shadow-primary: 0 1px 3px rgba(9, 82, 48, 0.35);
+}
